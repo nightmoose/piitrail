@@ -121,6 +121,84 @@ def cmd_trace(args) -> int:
     return 0
 
 
+def _leak_line(r: dict) -> str:
+    hops = " -> ".join([r["source"], *r["via"], f"exit {r['exit']}.{r['exit_column']}"])
+    return f"{r['exit']}.{r['exit_column']} <- {r['pii']} from {r['source']}\n      {hops}"
+
+
+def cmd_diff(args) -> int:
+    from . import check
+
+    try:
+        result = check.diff_refs(args.project, args.base, args.head)
+    except (RuntimeError, FileNotFoundError) as e:
+        print(f"diff failed: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, indent=2))
+    elif args.markdown:
+        print(_diff_markdown(result))
+    else:
+        head = "working tree" if args.head == check.WORKTREE else args.head
+        print(f"PII leaks, {args.base} -> {head}: {len(result['added'])} new, "
+              f"{len(result['removed'])} fixed, {len(result['unchanged'])} unchanged")
+        for r in result["added"]:
+            print(f"  NEW    {_leak_line(r)}")
+        for r in result["removed"]:
+            print(f"  FIXED  {_leak_line(r)}")
+        for side in ("base", "head"):
+            for p in result["problems"][side]:
+                print(f"  unparsed ({side}): {p['file']}: {p['detail']}")
+    return 1 if (args.check and result["added"]) else 0
+
+
+def _diff_markdown(result: dict) -> str:
+    lines = ["### PII Trail", ""]
+    if not result["added"] and not result["removed"]:
+        lines.append(f"No change in PII leaks ({len(result['unchanged'])} existing).")
+    if result["added"]:
+        lines += [f"**{len(result['added'])} new leak(s)** of raw personal data:", "",
+                  "| exit | column | PII | from | first hop |", "|---|---|---|---|---|"]
+        for r in result["added"]:
+            h = r["hops"][0]
+            lines.append(f"| `{r['exit']}` | `{r['exit_column']}` | {r['pii']} | `{r['source']}` "
+                         f"| `{h['file']}:{h['line']}` |")
+        lines.append("")
+    if result["removed"]:
+        lines.append(f"{len(result['removed'])} leak(s) fixed: " + ", ".join(
+            f"`{r['exit']}.{r['exit_column']}`" for r in result["removed"]))
+    return "\n".join(lines)
+
+
+def cmd_preflight(args) -> int:
+    from . import check
+
+    sql = Path(args.file).read_text() if args.file != "-" else sys.stdin.read()
+    name = args.name or (Path(args.file).stem if args.file != "-" else None)
+    result = check.preflight(args.project, sql, name, args.kind)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        verdict = "WOULD LEAK" if result["would_leak"] else "ok, no new leaks"
+        print(f"{result['file']} (as {result['as']}): {verdict}")
+        for r in result["added"]:
+            print(f"  NEW    {_leak_line(r)}")
+        for r in result["removed"]:
+            print(f"  FIXED  {_leak_line(r)}")
+        for tip in result["advice"] or []:
+            print(f"  fix:   {tip}")
+        for p in result["problems"]:
+            print(f"  unparsed: {p['file']}: {p['detail']}")
+    return 1 if (args.check and result["would_leak"]) else 0
+
+
+def cmd_mcp(args) -> int:
+    from .mcp_server import serve
+
+    serve(args.project, args.store)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="piitrail", description=(
         "Find every path where raw personal data leaves a pipeline unmasked, "
@@ -145,6 +223,31 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     p.add_argument("target", help="schema.table.column, or exit:<name>")
     p.set_defaults(func=cmd_trace)
+
+    p = sub.add_parser("diff", help="new and fixed leaks between two git refs")
+    p.add_argument("--project", default=DEFAULT_PROJECT)
+    p.add_argument("base", help="git ref to compare from, e.g. origin/main")
+    p.add_argument("head", nargs="?", default="WORKTREE",
+                   help="git ref to compare to (default: the working tree, uncommitted changes included)")
+    fmt = p.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true")
+    fmt.add_argument("--markdown", action="store_true", help="a PR-comment-ready summary")
+    p.add_argument("--check", action="store_true", help="exit 1 if head adds a leak")
+    p.set_defaults(func=cmd_diff)
+
+    p = sub.add_parser("preflight", help="would adding this SQL file create a leak?")
+    p.add_argument("--project", default=DEFAULT_PROJECT)
+    p.add_argument("file", help="SQL file (a SELECT exit or a CREATE TABLE model), or - for stdin")
+    p.add_argument("--name", help="file name to use in the project (default: the file's own name)")
+    p.add_argument("--kind", default="unknown", help="exit kind for a plain SELECT")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--check", action="store_true", help="exit 1 if it would leak")
+    p.set_defaults(func=cmd_preflight)
+
+    p = sub.add_parser("mcp", help="run the MCP server on stdio for coding agents")
+    p.add_argument("--project", default=DEFAULT_PROJECT)
+    p.add_argument("--store", help="Relate store (default <project>/graph)")
+    p.set_defaults(func=cmd_mcp)
 
     args = ap.parse_args(argv)
     try:
