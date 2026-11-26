@@ -192,6 +192,19 @@ def cmd_preflight(args) -> int:
     return 1 if (args.check and result["would_leak"]) else 0
 
 
+def cmd_view(args) -> int:
+    import webbrowser
+
+    from .view import write_view
+
+    out = Path(args.out) if args.out else Path(args.project) / "view.html"
+    write_view(_store(args), out, title=f"PII Trail: {Path(args.project).resolve().name}")
+    print(f"Wrote {out} (a single HTML file; open it in any browser, no server needed)")
+    if args.open:
+        webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
 def cmd_mcp(args) -> int:
     from .mcp_server import serve
 
@@ -243,6 +256,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.add_argument("--check", action="store_true", help="exit 1 if it would leak")
     p.set_defaults(func=cmd_preflight)
+
+    p = sub.add_parser("view", help="write a standalone HTML graph view (leaks red, masked green)")
+    p.add_argument("--project", default=DEFAULT_PROJECT)
+    p.add_argument("--store", help="Relate store (default <project>/graph)")
+    p.add_argument("--out", help="output file (default <project>/view.html)")
+    p.add_argument("--open", action="store_true", help="open it in the default browser")
+    p.set_defaults(func=cmd_view)
 
     p = sub.add_parser("mcp", help="run the MCP server on stdio for coding agents")
     p.add_argument("--project", default=DEFAULT_PROJECT)

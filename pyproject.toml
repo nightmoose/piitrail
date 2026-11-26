@@ -24,5 +24,8 @@ piitrail = "piitrail.cli:main"
 [tool.setuptools]
 packages = ["piitrail"]
 
+[tool.setuptools.package-data]
+piitrail = ["viewer.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
