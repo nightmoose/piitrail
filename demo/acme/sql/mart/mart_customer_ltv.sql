@@ -1,4 +1,4 @@
--- Lifetime value per customer, keyed by hashed email.
+-- Lifetime value per customer, keyed by the hashed order email.
 CREATE TABLE mart.customer_ltv AS
 WITH o AS (
     SELECT
@@ -10,7 +10,7 @@ WITH o AS (
 )
 SELECT
     m.customer_id,
-    m.email_hash,
+    o.email_hash,
     m.company,
     o.ltv,
     o.order_count

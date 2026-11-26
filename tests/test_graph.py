@@ -44,7 +44,9 @@ def test_demo_leaks_are_exactly_the_planted_ones(demo_copy, tmp_path):
 def test_masked_exits_name_the_masking_step(demo_copy, tmp_path):
     _, db = build(demo_copy, tmp_path / "g")
     safe = {(r["exit"], r["exit_column"]): r["masked_by"] for r in graph.masked_exits(db)}
-    assert safe[("ads_audience_sync", "email_hash")] == \
+    # The ads sync's hash is made inside a CTE, from the Shopify order email.
+    assert safe[("ads_audience_sync", "email_hash")] == "sha2 at sql/mart/mart_customer_ltv.sql:5"
+    assert safe[("marketing_export", "email_hash")] == \
         "sha2 at sql/intermediate/int_customer_identity_masked.sql:5"
     assert safe[("triage_prompt", "body_redacted")] == \
         "regexp_replace at sql/mart/mart_ticket_context_safe.sql:6"
