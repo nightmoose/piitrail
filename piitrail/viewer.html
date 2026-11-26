@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  :root { --leak:#d62828; --masked:#2a9d4b; --plain:#b8bec7; --ink:#1d2430; --muted:#6b7380; --bg:#f7f8fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:14px 20px; background:#fff; border-bottom:1px solid #e3e6ea; display:flex; flex-wrap:wrap; gap:18px; align-items:center; }
+  header h1 { font-size:18px; margin:0; }
+  header .q { color:var(--muted); }
+  .stat { font-weight:600; }
+  .stat.leak { color:var(--leak); } .stat.masked { color:var(--masked); }
+  .controls { margin-left:auto; display:flex; gap:14px; align-items:center; }
+  .legend span { display:inline-flex; align-items:center; gap:6px; margin-right:12px; color:var(--muted); }
+  .legend i { width:22px; height:3px; display:inline-block; border-radius:2px; }
+  main { display:flex; min-height:calc(100vh - 62px); }
+  aside { width:300px; flex:none; padding:14px 16px; background:#fff; border-right:1px solid #e3e6ea; overflow:auto; }
+  aside h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:14px 0 6px; }
+  aside ul { list-style:none; padding:0; margin:0; }
+  aside li { padding:6px 8px; border-radius:6px; cursor:pointer; margin-bottom:4px; border-left:3px solid transparent; }
+  aside li:hover, aside li.on { background:#f0f2f5; }
+  aside li.leak { border-left-color:var(--leak); } aside li.masked { border-left-color:var(--masked); }
+  aside li small { color:var(--muted); display:block; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; }
+  #canvas { flex:1; overflow:auto; position:relative; }
+  svg { display:block; }
+  .layer-title { font-size:12px; font-weight:600; fill:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+  .table-title { font-size:12px; font-weight:600; fill:var(--ink); }
+  .node rect { fill:#fff; stroke:#d5d9df; rx:5; }
+  .node text { font-size:12px; font-family:ui-monospace,Menlo,Consolas,monospace; fill:var(--ink); }
+  .node.leak rect { stroke:var(--leak); stroke-width:1.6; fill:#fff4f4; }
+  .node.masked rect { stroke:var(--masked); stroke-width:1.4; fill:#f2fbf4; }
+  .node.exit rect { rx:9; }
+  .node .badge { font-size:10px; fill:var(--muted); font-family:system-ui,sans-serif; }
+  .node.exit.leak .badge { fill:var(--leak); font-weight:700; }
+  .node { cursor:pointer; }
+  .edge { fill:none; stroke:var(--plain); stroke-width:1.2; opacity:.7; }
+  .edge.leak { stroke:var(--leak); stroke-width:2.4; opacity:.95; }
+  .edge.masked { stroke:var(--masked); stroke-width:2; opacity:.9; }
+  .edge.maskstep { stroke-dasharray:6 3; }
+  .edge-hit { fill:none; stroke:transparent; stroke-width:10; cursor:help; }
+  .dim { opacity:.12 !important; }
+  #tip { position:fixed; pointer-events:none; background:#1d2430; color:#fff; padding:8px 10px; border-radius:6px; font-size:12px; max-width:520px; display:none; z-index:10; box-shadow:0 4px 14px rgba(0,0,0,.2); }
+  #tip code { font-family:ui-monospace,Menlo,Consolas,monospace; color:#ffd479; }
+  #tip .k { color:#9aa3ad; }
+  footer { color:var(--muted); font-size:12px; padding:10px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PII Trail</h1>
+  <span class="q">Where can raw customer data leave the pipeline unmasked?</span>
+  <span id="stats"></span>
+  <div class="controls">
+    <span class="legend"><span><i style="background:var(--leak)"></i>raw PII reaches an exit</span><span><i style="background:var(--masked)"></i>masked on the way</span><span><i style="background:var(--plain)"></i>no PII</span></span>
+    <label><input type="checkbox" id="all"> show all columns</label>
+  </div>
+</header>
+<main>
+  <aside>
+    <h2>Leaks</h2><ul id="leaks"></ul>
+    <h2>Masked before leaving</h2><ul id="masked"></ul>
+    <footer>Hover a line for its file:line. Click a node or an item to follow its paths; click empty space to reset.</footer>
+  </aside>
+  <div id="canvas"><svg id="svg"></svg></div>
+</main>
+<div id="tip"></div>
+<script>
+const DATA = __DATA__;
+const NS = "http://www.w3.org/2000/svg";
+const COLW = 270, NODEW = 210, ROWH = 22, NODEH = 18, TOP = 50, TABLEGAP = 26, LEFT = 24;
+const LAYER_NAMES = ["raw (contracts)", "staging", "intermediate", "mart", "exits"];
+const svg = document.getElementById("svg"), tip = document.getElementById("tip");
+let selected = null;
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function showTip(html, ev) { tip.innerHTML = html; tip.style.display = "block"; moveTip(ev); }
+function moveTip(ev) { tip.style.left = Math.min(ev.clientX + 14, innerWidth - 540) + "px"; tip.style.top = (ev.clientY + 14) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+
+function stats() {
+  const leakExits = new Set(DATA.leaks.map(l => l.exit));
+  const masked = DATA.paths.filter(p => p.state === "masked").length;
+  document.getElementById("stats").innerHTML =
+    `<span class="stat leak">${leakExits.size} exit(s) leak</span> · <span class="stat leak">${DATA.leaks.length} unmasked path(s)</span> · <span class="stat masked">${masked} masked path(s)</span>`;
+}
+
+function sidebar() {
+  const ul = document.getElementById("leaks"), um = document.getElementById("masked");
+  ul.innerHTML = ""; um.innerHTML = "";
+  for (const l of DATA.leaks) {
+    const li = document.createElement("li"); li.className = "leak";
+    li.innerHTML = `<b>${esc(l.exit)}.${esc(l.column)}</b> <span style="color:var(--muted)">[${esc(l.kind)}]</span><small>${esc(l.pii)} from ${esc(l.source)}</small>`;
+    li.onclick = (e) => { e.stopPropagation(); select({exit: "exit:" + l.exit, column: l.column, source: l.source}, li); };
+    ul.appendChild(li);
+  }
+  const seen = new Set();
+  for (const p of DATA.paths.filter(p => p.state === "masked")) {
+    const exit = p.nodes[p.nodes.length - 1], col = p.edges[p.edges.length - 1].split("|")[2];
+    const key = exit + "." + col + "<" + p.nodes[0];
+    if (seen.has(key)) continue; seen.add(key);
+    const li = document.createElement("li"); li.className = "masked";
+    li.innerHTML = `<b>${esc(exit.slice(5))}.${esc(col)}</b><small>from ${esc(p.nodes[0])}</small>`;
+    li.onclick = (e) => { e.stopPropagation(); select({exit, column: col, source: p.nodes[0]}, li); };
+    um.appendChild(li);
+  }
+}
+
+function draw() {
+  const showAll = document.getElementById("all").checked;
+  svg.innerHTML = "";
+  const nodes = DATA.nodes.filter(n => showAll || n.state !== "plain");
+  const ids = new Set(nodes.map(n => n.id));
+  const edges = DATA.edges.filter(e => ids.has(e.source) && ids.has(e.target) && (showAll || e.state !== "plain"));
+  const pos = {};
+  let maxY = 0;
+  const preds = {};
+  for (const e of edges) (preds[e.target] = preds[e.target] || []).push(e.source);
+  for (const r of [0,1,2,3,4]) {
+    const x = LEFT + r * COLW;
+    el("text", {x, y: 24, class: "layer-title"}, svg).textContent = LAYER_NAMES[r];
+    // group this layer's nodes by table, then order groups by where their inputs sit (fewer crossings)
+    const groups = [];
+    for (const n of nodes.filter(n => n.rank === r)) {
+      let g = groups.find(g => g.table === n.table);
+      if (!g) groups.push(g = {table: n.table, nodes: []});
+      g.nodes.push(n);
+    }
+    if (r > 0) {
+      for (const g of groups) {
+        const ys = g.nodes.flatMap(n => (preds[n.id] || []).map(s => pos[s] && pos[s].y)).filter(v => v !== undefined);
+        g.bary = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 1e9;
+      }
+      groups.sort((a, b) => a.bary - b.bary || a.table.localeCompare(b.table));
+    }
+    let y = TOP;
+    for (const g of groups) {
+      const first = g.nodes[0];
+      if (first.kind === "column") {
+        const t = el("text", {x, y: y + 6, class: "table-title"}, svg);
+        t.textContent = g.table;
+        t.addEventListener("mousemove", ev => showTip(`<b>${esc(g.table)}</b><br><span class="k">defined in</span> <code>${esc(first.file)}:${first.line}</code>`, ev));
+        t.addEventListener("mouseleave", hideTip);
+        y += 14;
+      }
+      for (const n of g.nodes) {
+        const h = n.kind === "exit" ? 32 : NODEH;
+        pos[n.id] = {x, y, h};
+        const gEl = el("g", {class: `node ${n.state} ${n.kind}`, "data-id": n.id, transform: `translate(${x},${y})`}, svg);
+        el("rect", {width: NODEW, height: h}, gEl);
+        el("text", {x: 8, y: 13}, gEl).textContent = n.name;
+        if (n.kind === "exit") el("text", {x: 8, y: 26, class: "badge"}, gEl).textContent = (n.state === "leak" ? "LEAKS · " : "") + n.exit_kind;
+        else if (n.pii) el("text", {x: NODEW - 6, y: 13, class: "badge", "text-anchor": "end"}, gEl).textContent = n.pii;
+        gEl.addEventListener("mousemove", ev => showTip(n.kind === "exit"
+          ? `<b>exit ${esc(n.name)}</b> [${esc(n.exit_kind)}]<br><code>${esc(n.file)}:${n.line}</code>`
+          : `<b>${esc(n.id)}</b>${n.pii ? `<br><span class="k">PII:</span> ${esc(n.pii)} <span class="k">declared by contract</span> ${esc(n.contract)}` : ""}<br><span class="k">table defined in</span> <code>${esc(n.file)}:${n.line}</code>`, ev));
+        gEl.addEventListener("mouseleave", hideTip);
+        gEl.addEventListener("click", ev => { ev.stopPropagation(); select({node: n.id}); });
+        y += n.kind === "exit" ? 44 : ROWH;
+      }
+      y += TABLEGAP - ROWH + 8;
+    }
+    maxY = Math.max(maxY, y);
+  }
+  const eg = el("g", {}, null);
+  svg.insertBefore(eg, svg.firstChild);
+  for (const e of edges) {
+    const a = pos[e.source], b = pos[e.target];
+    let d;
+    if (a.x === b.x) {  // same layer (e.g. a masked twin of a table): loop out to the right
+      const x = a.x + NODEW, y1 = a.y + a.h / 2, y2 = b.y + b.h / 2, bulge = 34 + Math.min(40, Math.abs(y2 - y1) / 6);
+      d = `M${x},${y1} C${x + bulge},${y1} ${x + bulge},${y2} ${x},${y2}`;
+    } else {
+      const x1 = a.x + NODEW, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, dx = (x2 - x1) * 0.5;
+      d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+    }
+    el("path", {d, class: `edge ${e.state}${e.masked ? " maskstep" : ""}`, "data-key": e.key}, eg);
+    const hit = el("path", {d, class: "edge-hit"}, eg);
+    hit.addEventListener("mousemove", ev => showTip(
+      `<b>${esc(e.source)}</b> → <b>${esc(e.target.replace(/^exit:/, "exit "))}${e.target.startsWith("exit:") ? "." + esc(e.column) : ""}</b><br>` +
+      `<code>${esc(e.file)}:${e.line}</code>&nbsp; ${esc(e.expr)}` +
+      (e.masked ? `<br><span class="k">masked by</span> <code>${esc(e.function)}</code> <span class="k">at</span> <code>${esc(e.file)}:${e.mask_line}</code>` : "") +
+      (e.state === "leak" ? `<br><b style="color:#ff8a8a">on an unmasked path to an exit</b>` : ""), ev));
+    hit.addEventListener("mouseleave", hideTip);
+  }
+  svg.setAttribute("width", LEFT + 5 * COLW);
+  svg.setAttribute("height", maxY + 30);
+  applySelection();
+}
+
+function select(sel, li) {
+  selected = sel;
+  document.querySelectorAll("aside li").forEach(x => x.classList.toggle("on", x === li));
+  applySelection();
+}
+function applySelection() {
+  const all = [...svg.querySelectorAll(".edge, .node")];
+  if (!selected) { all.forEach(x => x.classList.remove("dim")); return; }
+  const keep = new Set(), keepNodes = new Set();
+  for (const p of DATA.paths) {
+    const last = p.edges[p.edges.length - 1].split("|")[2];
+    const hit = selected.node ? p.nodes.includes(selected.node)
+      : (p.nodes[p.nodes.length - 1] === selected.exit && last === selected.column && p.nodes[0] === selected.source);
+    if (hit) { p.edges.forEach(k => keep.add(k)); p.nodes.forEach(n => keepNodes.add(n)); }
+  }
+  if (selected.node) keepNodes.add(selected.node);
+  svg.querySelectorAll(".edge").forEach(x => x.classList.toggle("dim", !keep.has(x.dataset.key)));
+  svg.querySelectorAll(".node").forEach(x => x.classList.toggle("dim", !keepNodes.has(x.dataset.id)));
+}
+
+document.getElementById("all").addEventListener("change", draw);
+document.getElementById("canvas").addEventListener("click", () => select(null));
+stats(); sidebar(); draw();
+// Deep link: view.html#node=exit:support_reply_prompt highlights every PII path through that node.
+const m = decodeURIComponent(location.hash).match(/^#node=(.+)$/);
+if (m) select({node: m[1]});
+</script>
+</body>
+</html>
