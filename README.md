@@ -4,6 +4,8 @@ Where can raw customer data leave your pipeline without being masked?
 
 PII Trail reads your SQL and your data contracts into a local Relate graph. It lists every path from a personal-data field to an exit (a CSV export, a reverse-ETL sync, a dashboard, an LLM prompt) that never passes through hashing, redaction or truncation, with the file and line of every hop. It flags the leaks a pull request adds, and coding agents can ask it "would this export leak?" before they write it.
 
+![PII Trail viewer: leak paths in red, masked paths in green](docs/img/viewer.png)
+
 ## Use case
 
 A data engineer, or the coding agent writing their SQL, has to answer "does any export or prompt get unmasked emails, names or ticket text?" before a privacy review. Today that's grep and memory, and the answer is usually several models away from the export itself.
@@ -30,11 +32,13 @@ The relationships that matter:
   WHERE s.pii IS NOT NULL AND ALL(r IN relationships(p) WHERE r.masked = false)
   RETURN s.fqn, x.name, [n IN nodes(p)[1..-1] | n.fqn]
   ```
-- **Relate surfaces used:** the embedded Python API (`relate-db`, pinned to 1.3.0) for building and querying; throwaway stores to compare two versions of a pipeline (`diff`, `preflight`); and Relate's own MCP server (`relate serve --mcp stdio --read-only`) for free-form Cypher from agents, next to PII Trail's MCP tools.
+- **Relate surfaces used:** the embedded Python API (`relate-db`, pinned to 1.3.0) for building and querying; throwaway stores to compare two versions of a pipeline (`diff`, `preflight`); Cypher path queries that classify every edge for the browser view (`view`); and Relate's own MCP server (`relate serve --mcp stdio --read-only`) for free-form Cypher from agents, next to PII Trail's MCP tools.
 
 ## Setup and run
 
-Prerequisites: Python 3.10+ and git. No server, no account, no API key, no network after install.
+Prerequisites: Python 3.10+ and git (tested on 3.10 and 3.13; Relate ships wheels for macOS, Linux and Windows). No server, no account, no API key, no network after install.
+
+Shortcut: `make demo` (creates `.venv`, installs, shows the leaks). `scripts/clean_check.sh` clones the repo into a temp folder and runs everything below from scratch.
 
 ```bash
 git clone <this repo> && cd piitrail
@@ -45,7 +49,7 @@ piitrail leaks                          # reads the committed store: 2 exits lea
 piitrail trace raw.support_tickets.body # where one PII field goes, hop by hop
 piitrail trace exit:ads_audience_sync   # what PII feeds an exit, and where it was masked
 piitrail build                          # rebuild demo/acme/graph/ from the SQL and contracts
-pytest -q                               # 22 tests
+pytest -q                               # 25 tests
 ```
 
 What a leak looks like:
@@ -58,6 +62,14 @@ LEAK  support_reply_prompt  [llm_prompt]  exits/support_reply_prompt.sql
    -> mart.ticket_context.body          sql/mart/mart_ticket_context.sql:6   t.body AS body
    -> exit support_reply_prompt.body    exits/support_reply_prompt.sql:6   ticket_context.body AS body
 ```
+
+### See it: `view`
+
+```bash
+piitrail view            # writes demo/acme/view.html: one file, no server, no external assets
+```
+
+Open the file in any browser. Paths where raw PII reaches an exit are red; paths masked on the way are green. Hover a line for its `file:line`, the SQL expression and the masking function; click a node or a sidebar item to follow only its paths. `view.html#node=exit:support_reply_prompt` opens with that exit's paths highlighted. A pre-rendered copy is committed at [demo/acme/view.html](demo/acme/view.html).
 
 ### Before you merge: `diff`
 
@@ -98,6 +110,7 @@ See `demo/acme/` for a complete example. Statements PII Trail can't parse are re
 
 - Relate store: `demo/acme/graph/`. Open it with `relate.connect("demo/acme/graph", read_only=True)` in Python, or `relate serve --database demo/acme/graph --mcp stdio --read-only`. (Relate uses the `.cypherlite.lock` files in the store to recognise it, so they are committed.)
 - Demo inputs: `demo/acme/` (a fictional company; no real data).
+- Rendered view of the store: `demo/acme/view.html`.
 
 ## Credits
 
