@@ -1,0 +1,29 @@
+# Draft GitHub Actions workflow: fail a pull request that adds a PII leak.
+# To use it, copy this file to .github/workflows/piitrail.yml and set PROJECT.
+name: PII Trail
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pii-leaks:
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: demo/acme          # folder with piitrail.yaml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # diff needs the base branch's history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - name: Summarize leaks this PR adds or fixes
+        run: |
+          piitrail diff --project "$PROJECT" "origin/${{ github.base_ref }}" HEAD --markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: Fail if the PR adds a leak
+        run: |
+          piitrail diff --project "$PROJECT" "origin/${{ github.base_ref }}" HEAD --check

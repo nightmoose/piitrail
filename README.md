@@ -1,52 +1,103 @@
 # PII Trail
 
-Where can raw customer data leave your pipeline without being masked? PII Trail builds a local Relate graph from your SQL and your data contracts, then lists every path from a personal-data field to an exit (a CSV export, a reverse-ETL sync, an LLM prompt) that never passes through hashing, redaction or truncation, with the file and line of every hop.
+Where can raw customer data leave your pipeline without being masked?
 
-> Status: early build. Working today: `build`, `leaks`, `trace` on the bundled Acme demo. Coming: `diff` for pull requests, an MCP preflight for coding agents, a browser viewer.
+PII Trail reads your SQL and your data contracts into a local Relate graph. It lists every path from a personal-data field to an exit (a CSV export, a reverse-ETL sync, a dashboard, an LLM prompt) that never passes through hashing, redaction or truncation, with the file and line of every hop. It flags the leaks a pull request adds, and coding agents can ask it "would this export leak?" before they write it.
 
 ## Use case
 
-A data engineer, or the coding agent writing their SQL, has to answer "does any export or prompt get unmasked emails, names or ticket text?" before a privacy review. Today that's grep and memory. The relationships that matter are column → column flows across models, which flows pass through a masking function, which contract declared the source field as personal data, and which exits read the result.
+A data engineer, or the coding agent writing their SQL, has to answer "does any export or prompt get unmasked emails, names or ticket text?" before a privacy review. Today that's grep and memory, and the answer is usually several models away from the export itself.
+
+The relationships that matter:
+- which contract declares a source field as personal data (`format: email`, a name or phone field, or an explicit `pii:` hint);
+- how each column flows into the next, model by model, through CTEs and `SELECT *`;
+- which of those flows pass through a masking function (`sha256`, `md5`, `regexp_replace`, `left`, `count`, ...);
+- which exits read the result.
 
 ## How it uses Relate
 
 - **Mode:** directory (`demo/acme/graph/`), written with Relate's JSON snapshot codec.
-- **Why this mode:** the graph is committed to the repo, so judges and reviewers can open it without building anything, and a change to the pipeline shows up as a readable diff of the graph file. A build is deterministic: the same inputs give the same bytes.
+- **Why this mode:** the graph is committed to the repo, so anyone can query it without building anything, and a pipeline change shows up as a readable diff of the graph file. Builds are deterministic: the same inputs give the same bytes, and a test checks that the committed store matches a fresh build.
 - **What the graph models:**
   - `(:Table)-[:HAS_COLUMN]->(:Column {fqn, pii, contract})`
   - `(:Contract)-[:DECLARES {field, line, pii}]->(:Column)`
   - `(:Column)-[:FLOWS_TO {file, line, expr, masked, function}]->(:Column | :Exit {name, kind})`
   - `(:Redaction {method, function, file, line})-[:APPLIED_AT]->(:Column | :Exit)`
-- **The core question is one Cypher traversal:**
+- **The core question is one Cypher traversal**, run in-process through the Python binding:
 
   ```cypher
   MATCH p = (s:Column)-[:FLOWS_TO*1..25]->(x:Exit)
   WHERE s.pii IS NOT NULL AND ALL(r IN relationships(p) WHERE r.masked = false)
   RETURN s.fqn, x.name, [n IN nodes(p)[1..-1] | n.fqn]
   ```
+- **Relate surfaces used:** the embedded Python API (`relate-db`, pinned to 1.3.0) for building and querying; throwaway stores to compare two versions of a pipeline (`diff`, `preflight`); and Relate's own MCP server (`relate serve --mcp stdio --read-only`) for free-form Cypher from agents, next to PII Trail's MCP tools.
 
 ## Setup and run
 
-Prerequisites: Python 3.10+ on macOS, Linux or Windows. No server, no account, no API key.
+Prerequisites: Python 3.10+ and git. No server, no account, no API key, no network after install.
 
 ```bash
+git clone <this repo> && cd piitrail
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
-piitrail build                          # parse demo/acme, write demo/acme/graph/
-piitrail leaks                          # 2 exits leak, 4 unmasked paths; 3 exits masked correctly
-piitrail trace raw.support_tickets.body # where one PII field goes
-piitrail trace exit:marketing_export    # what PII feeds one exit, and where it was masked
-pytest -q
+
+piitrail leaks                          # reads the committed store: 2 exits leak (4 paths), 3 exits are masked
+piitrail trace raw.support_tickets.body # where one PII field goes, hop by hop
+piitrail trace exit:ads_audience_sync   # what PII feeds an exit, and where it was masked
+piitrail build                          # rebuild demo/acme/graph/ from the SQL and contracts
+pytest -q                               # 22 tests
 ```
 
-`piitrail leaks --check` exits with status 1 when a leak exists, for CI.
+What a leak looks like:
 
-Point it at your own project with `--project path/` (a `piitrail.yaml`, contract YAML files, `CREATE TABLE ... AS SELECT` models and `-- exit: kind=...` SELECT files; see `demo/acme/`).
+```
+LEAK  support_reply_prompt  [llm_prompt]  exits/support_reply_prompt.sql
+  body  <-  free_text from raw.support_tickets.body (contract acme-support-tickets)
+      raw.support_tickets.body
+   -> stg.tickets.body                  sql/staging/stg_tickets.sql:7   support_tickets.body AS body
+   -> mart.ticket_context.body          sql/mart/mart_ticket_context.sql:6   t.body AS body
+   -> exit support_reply_prompt.body    exits/support_reply_prompt.sql:6   ticket_context.body AS body
+```
+
+### Before you merge: `diff`
+
+```bash
+piitrail diff origin/main               # your working tree vs main: new and fixed leaks
+piitrail diff origin/main HEAD --check  # exit 1 if HEAD adds a leak (for CI)
+piitrail diff origin/main HEAD --markdown
+```
+
+See [docs/ci.md](docs/ci.md) and the ready-to-copy workflow in [docs/pr-check.workflow.yml](docs/pr-check.workflow.yml).
+
+### Before you write it: `preflight` and MCP
+
+```bash
+echo "SELECT customer_id, email, churn_score FROM mart.churn_risk" \
+  | piitrail preflight - --name churn_alert --kind llm_prompt
+# exits/churn_alert.sql (as exit): WOULD LEAK
+#   NEW    churn_alert.email <- email from raw.stripe_customers.email
+#   fix:   ... select sha256(email) AS email_hash, or read the hashed column from a masked model
+```
+
+`piitrail mcp --project demo/acme` serves the same check (`preflight`, `leaks`, `trace`) to coding agents over MCP. See [docs/agents.md](docs/agents.md).
+
+### Your own pipeline
+
+Point any command at a folder with `--project path/`:
+
+```
+piitrail.yaml          dialect, folders, and which contract describes which raw table
+contracts/*.yaml       data contracts (ODCS-style `ontology.entities` with name/type/format)
+sql/**/*.sql           models: CREATE TABLE schema.name AS SELECT ...
+exits/*.sql            exits: a SELECT with a "-- exit: kind=csv_export" header
+```
+
+See `demo/acme/` for a complete example. Statements PII Trail can't parse are reported (and stored as `:Unparsed` nodes), never silently skipped.
 
 ## Where the data lives
 
-- Relate store: `demo/acme/graph/` (open it read-only with `relate.connect("demo/acme/graph", read_only=True)` or the `relate` CLI).
-- Demo inputs: `demo/acme/` (fictional company; no real data).
+- Relate store: `demo/acme/graph/`. Open it with `relate.connect("demo/acme/graph", read_only=True)` in Python, or `relate serve --database demo/acme/graph --mcp stdio --read-only`. (Relate uses the `.cypherlite.lock` files in the store to recognise it, so they are committed.)
+- Demo inputs: `demo/acme/` (a fictional company; no real data).
 
 ## Credits
 
