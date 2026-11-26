@@ -1,0 +1,29 @@
+# Written for this demo (fictional Acme helpdesk export). Same contract layout as the files above.
+# `pii:` is an optional PII Trail hint for fields whose type alone does not reveal personal data.
+version: "1.0"
+name: "acme-support-tickets"
+description: "Fictional Acme helpdesk tickets: one row per ticket, exported nightly."
+
+ontology:
+  entities:
+    - name: ticket_id
+      type: string
+      required: true
+    - name: customer_email
+      type: string
+      required: true
+      format: email
+    - name: subject
+      type: string
+      required: true
+    - name: body
+      type: string
+      required: true
+      pii: free_text
+    - name: priority
+      type: string
+      required: false
+      enum: ["low", "normal", "high", "urgent"]
+    - name: created_at
+      type: timestamp
+      required: true
