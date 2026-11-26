@@ -1,0 +1,15 @@
+# PII Trail project file for the fictional Acme pipeline.
+dialect: duckdb
+models: sql        # CREATE TABLE ... AS SELECT files, any depth
+exits: exits       # SELECT files with a "-- exit: kind=..." header
+sources:           # which contract describes which raw table
+  - contract: contracts/hubspot-contacts.yaml
+    table: raw.hubspot_contacts
+  - contract: contracts/stripe-customers.yaml
+    table: raw.stripe_customers
+    pii:               # a bare "name" is ambiguous (Shopify's Name is an order number), so say it here
+      name: name
+  - contract: contracts/shopify-orders.yaml
+    table: raw.shopify_orders
+  - contract: contracts/acme-support-tickets.yaml
+    table: raw.support_tickets
