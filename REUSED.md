@@ -9,4 +9,6 @@ The project was started on Nov 25, 2026. The pieces below were written earlier, 
 
 Everything else (column-level lineage, masking detection, the Relate graph model and queries, the CLI, the Acme demo SQL, and the tests) is new work for this project.
 
+The Acme demo pipeline (`demo/acme/sql`, `demo/acme/exits`, `demo/acme/contracts/acme-support-tickets.yaml`) was written new for this project. Its fictional company name echoes the demo in the author's earlier [lineagegate](https://github.com/nightmoose/lineagegate) project (MIT), but no lineagegate code or data is included.
+
 Third-party libraries: [Relate](https://github.com/relatedb/relate) (`relate-db`, Apache-2.0), [sqlglot](https://github.com/tobymao/sqlglot) (MIT), [PyYAML](https://github.com/yaml/pyyaml) (MIT), and pytest (MIT) for tests.

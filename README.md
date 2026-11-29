@@ -112,6 +112,9 @@ See `demo/acme/` for a complete example. Statements PII Trail can't parse are re
 - Demo inputs: `demo/acme/` (a fictional company; no real data).
 - Rendered view of the store: `demo/acme/view.html`.
 
-## Credits
+## Credits and disclosures
 
-Reused code and data are listed in [REUSED.md](REUSED.md). License: MIT.
+- **Reused code and data** (details and commit hashes in [REUSED.md](REUSED.md)): three table-level SQL lineage helpers from the author's earlier MIT project [ghostlog](https://github.com/nightmoose/ghostlog), and three public contract files from the author's MIT [contractgate](https://github.com/nightmoose/contractgate) catalog, copied unchanged. The fictional "Acme" pipeline echoes the demo company in the author's earlier [lineagegate](https://github.com/nightmoose/lineagegate) project; its SQL, contracts and exits were written new for this project, and no lineagegate code or data is included.
+- **AI use:** AI coding assistants were used to help write and refactor code, tests and documentation, under the author's direction and review. PII Trail itself uses no AI model or API key at runtime.
+- **Third-party libraries:** [Relate](https://github.com/relatedb/relate) (Apache-2.0), [sqlglot](https://github.com/tobymao/sqlglot) (MIT), [PyYAML](https://github.com/yaml/pyyaml) (MIT), pytest (MIT).
+- **License:** MIT, see [LICENSE](LICENSE).

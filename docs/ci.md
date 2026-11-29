@@ -15,7 +15,7 @@ Fixed leaks are listed too, and never fail the check.
 
 ## GitHub Actions
 
-[`pr-check.workflow.yml`](pr-check.workflow.yml) is a ready-to-copy workflow. It writes the markdown summary to the job summary and fails the job when the PR adds a leak. It needs only `contents: read`. Copy it to `.github/workflows/` in the repository you want to check.
+[`pr-check.workflow.yml`](pr-check.workflow.yml) is a ready-to-copy workflow. It writes the markdown summary to the job summary and fails the job when the PR adds a leak. It needs only `contents: read`. Copy it to `.github/workflows/` in the repository you want to check. This repository's own test workflow is `.github/workflows/tests.yml`.
 
 Example summary for a PR that adds an LLM prompt reading the churn table:
 
